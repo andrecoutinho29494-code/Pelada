@@ -1,0 +1,115 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>Pelada Arena</title>
+<style>
+body{margin:0;overflow:hidden;font-family:sans-serif;color:#fff;background:#0d1f16;user-select:none;touch-action:none}
+canvas{display:block}
+#hud{position:fixed;top:8px;width:100%;text-align:center;font-weight:800;text-shadow:0 1px 4px #000}
+#menu{position:fixed;inset:0;background:#0d1f16ee;overflow:auto;padding:20px;text-align:center}
+button{font:700 18px sans-serif;background:#ffd23f;border:0;border-radius:12px;padding:14px;margin:6px;color:#10261b}
+.b{position:fixed;bottom:24px;width:90px;height:90px;border-radius:50%}
+table{margin:auto;width:100%;max-width:320px;text-align:left}
+</style></head><body>
+<div id="hud"></div>
+<button class="b" id="passe" style="right:112px">Passe</button><button class="b" id="chute" style="right:8px">Chute</button>
+<div id="menu"></div>
+<script src="three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const NOMES=['Seu Time','Trovão','Maré Azul','Sertão','Falcões','Ferroviário','Estrela','Vulcão'];
+const novo=()=>({div:3,ano:1,rod:0,pts:Array(8).fill(0),din:0,vel:0,forca:0});
+let C=novo();try{C=JSON.parse(localStorage.carreira)}catch(e){}
+const salvar=()=>{try{localStorage.carreira=JSON.stringify(C)}catch(e){}};
+function menu(aviso=''){
+  const t=NOMES.map((n,i)=>[n,C.pts[i]]).sort((a,b)=>b[1]-a[1]);
+  $('menu').style.display='block';
+  $('menu').innerHTML=`<h2>Série ${'ABC'[C.div-1]}, temporada ${C.ano}</h2><p>${aviso}</p><table>${t.map((x,i)=>`<tr><td>${i+1}º ${x[0]}</td><td>${x[1]} pts</td></tr>`).join('')}</table>
+  <p>Dinheiro: $${C.din}</p><button onclick="treinar('vel')">Velocidade ${C.vel}/5 ($300)</button><button onclick="treinar('forca')">Chute ${C.forca}/5 ($300)</button><br>
+  <button onclick="jogar()">Jogar rodada ${C.rod+1}/7 contra ${NOMES[C.rod+1]}</button><br><button onclick="if(confirm('Apagar carreira?')){C=novo();salvar();menu()}">Nova carreira</button>`;
+}
+function treinar(k){if(C.din>=300&&C[k]<5){C.din-=300;C[k]++;salvar();menu()}else menu('Sem dinheiro ou nível máximo.')}
+
+const R=new THREE.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);document.body.appendChild(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0x6fb7e8);
+const cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,1,3000);
+S.add(new THREE.HemisphereLight(0xffffff,0x335533,1.1));
+function malha(g,cor,x=0,y=0,z=0,pai=S){const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:cor}));m.position.set(x,y,z);pai.add(m);return m}
+const caixa=(w,h,d,c,x,y,z,p)=>malha(new THREE.BoxGeometry(w,h,d),c,x,y,z,p);
+for(let i=0;i<10;i++)caixa(400,2,60,i%2?0x238a4b:0x2a9a56,0,-1,i*60-270);
+for(const z of[-286,0,286])caixa(384,1,3,0xffffff,0,.5,z);
+for(const x of[-192,192])caixa(3,1,572,0xffffff,x,.5,0);
+for(const z of[-290,290]){for(const x of[-60,60])caixa(4,45,4,0xffffff,x,22,z);caixa(124,4,4,0xffffff,0,45,z)}
+for(const x of[-240,240])for(let i=0;i<3;i++)caixa(20,12+i*18,620,[0x8a8f99,0x6d727c,0x565b66][i],x+Math.sign(x)*i*20,6+i*9,0);
+const bm=malha(new THREE.SphereGeometry(6,16,12),0xffffff);
+const anel=malha(new THREE.TorusGeometry(15,2,8,24),0xffffff);anel.rotation.x=Math.PI/2;
+
+let jog=[],bola,placar,tempo,pausa=0,rodando=false,dono,ativo,dedo=null,mx=0,my=0;
+const POS=[[200,330,0],[90,420,0],[310,420,0],[200,480,0],[200,565,0,1],[200,270,1],[310,180,1],[90,180,1],[200,120,1],[200,35,1,1]];
+function criar(){
+  jog.forEach(p=>S.remove(p.m));
+  jog=POS.map(([x,y,t,gol])=>{
+    const m=new THREE.Group();S.add(m);const cor=gol?(t?0x222222:0xff7a1a):(t?0xd62839:0xffd23f);
+    malha(new THREE.CylinderGeometry(7,6,18,10),cor,0,19,0,m);malha(new THREE.SphereGeometry(6,12,10),0xc98d63,0,34,0,m);
+    const pernas=[-4,4].map(a=>caixa(4,11,4,0x10261b,a,5,0,m));
+    return{x,y,hx:x,hy:y,t,gol,dx:0,dy:t?1:-1,cd:0,m,pernas,fase:0};
+  });
+}
+function saida(t){criar();bola={x:200,y:300,vx:0,vy:0};dono=null;jog[t?5:0].y=t?285:315}
+function jogar(){$('menu').style.display='none';placar=[0,0];tempo=90;pausa=0;saida(0);rodando=true}
+function fim(){
+  rodando=false;const[a,b]=placar,adv=C.rod+1;
+  C.pts[0]+=a>b?3:a==b?1:0;C.pts[adv]+=b>a?3:a==b?1:0;
+  for(let i=1;i<8;i++)if(i!=adv)C.pts[i]+=[0,1,3][Math.random()*3|0];
+  C.din+=a>b?500:a==b?250:100;let aviso=`Fim de jogo: ${a} × ${b}`;
+  if(++C.rod>=7){
+    const pos=C.pts.filter(p=>p>C.pts[0]).length+1;
+    if(pos<=2){if(C.div==1)aviso+=pos==1?'. CAMPEÃO DA SÉRIE A!':'. Vice da Série A!';else{C.div--;aviso+='. Você subiu!'}}
+    else if(pos>=7&&C.div<3){C.div++;aviso+='. Rebaixado.'}
+    C.ano++;C.rod=0;C.pts=Array(8).fill(0);
+  }
+  salvar();menu(aviso);
+}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function andar(p,x,y,v,dt){const d=Math.hypot(x-p.x,y-p.y);if(d<3)return;p.dx=(x-p.x)/d;p.dy=(y-p.y)/d;const s=Math.min(v*dt,d);p.x+=p.dx*s;p.y+=p.dy*s;p.fase+=s*.2}
+function chutar(p,x,y,f){if(dono!==p)return;const d=Math.hypot(x-p.x,y-p.y)||1;bola.vx=(x-p.x)/d*f;bola.vy=(y-p.y)/d*f;dono=null;p.cd=.4}
+$('chute').onpointerdown=()=>{if(rodando&&dono&&dono===ativo)chutar(ativo,200+ativo.dx*90,0,480+C.forca*30)};
+$('passe').onpointerdown=()=>{if(!rodando||!dono||dono!==ativo)return;
+  const nota=q=>dist(q,ativo)*.5+q.y;const m=jog.filter(q=>!q.t&&!q.gol&&q!==ativo).sort((a,b)=>nota(a)-nota(b))[0];chutar(ativo,m.x,m.y,370)};
+R.domElement.onpointerdown=e=>{dedo={id:e.pointerId,x:e.clientX,y:e.clientY};mx=my=0};
+addEventListener('pointermove',e=>{if(dedo&&e.pointerId==dedo.id){const x=e.clientX-dedo.x,y=e.clientY-dedo.y,d=Math.max(40,Math.hypot(x,y));mx=x/d;my=y/d}});
+const solta=e=>{if(dedo&&e.pointerId==dedo.id){dedo=null;mx=my=0}};addEventListener('pointerup',solta);addEventListener('pointercancel',solta);
+function passo(dt){
+  if(pausa>0){pausa-=dt;if(pausa<=0)saida(bola.y<300?1:0);return}
+  tempo-=dt;if(tempo<=0)return fim();
+  const linha=t=>jog.filter(p=>p.t==t&&!p.gol).sort((a,b)=>dist(a,bola)-dist(b,bola));
+  ativo=dono&&!dono.t&&!dono.gol?dono:linha(0)[0];const marcador=linha(1)[0],ia=(3-C.div)*9;
+  for(const p of jog){
+    p.cd-=dt;const rival=p.t?ia:0;
+    if(p===ativo){if(mx||my)andar(p,p.x+mx*50,p.y+my*50,140+C.vel*7,dt)}
+    else if(p.gol){andar(p,Math.max(150,Math.min(250,bola.x)),p.hy,85+rival,dt);if(dono===p&&p.cd<-.6){const m=linha(p.t)[1];chutar(p,m.x,m.y,380)}}
+    else if(p===dono){andar(p,200,p.t?600:0,100+rival,dt);if(p.t&&p.y>430)chutar(p,160+Math.random()*80,600,420+rival*3)}
+    else if(p===marcador&&(!dono||dono.t!==p.t))andar(p,bola.x,bola.y,105+rival,dt);
+    else andar(p,p.hx+(bola.x-200)*.4,p.hy+(bola.y-300)*.6,95+rival,dt);
+    p.x=Math.max(12,Math.min(388,p.x));p.y=Math.max(14,Math.min(586,p.y));
+  }
+  for(const p of jog){
+    if(p===dono||p.cd>0||dist(p,bola)>(p.gol?20:17)||(dono&&(dono.t===p.t||dono.gol)))continue;
+    if(dono)dono.cd=.7;dono=p;p.cd=p.gol?0:.3;
+  }
+  if(dono){bola.x=dono.x+dono.dx*13;bola.y=dono.y+dono.dy*13}
+  else{bola.x+=bola.vx*dt;bola.y+=bola.vy*dt;const f=Math.pow(.35,dt);bola.vx*=f;bola.vy*=f}
+  const gol=bola.x>140&&bola.x<260;
+  if(gol&&(bola.y<14||bola.y>586)){placar[bola.y<300?0:1]++;pausa=1.6;dono=null;return}
+  if(bola.x<8||bola.x>392){bola.vx*=-1;bola.x=Math.max(8,Math.min(392,bola.x))}
+  if(!gol&&(bola.y<14||bola.y>586)){bola.vy*=-1;bola.y=Math.max(14,Math.min(586,bola.y))}
+}
+let ant=0;
+saida(0);menu();
+requestAnimationFrame(function laco(t){
+  const dt=Math.min((t-ant)/1000,.033);ant=t;if(rodando)passo(dt);
+  for(const p of jog){p.m.position.set(p.x-200,0,p.y-300);p.m.rotation.y=Math.atan2(p.dx,p.dy);p.pernas.forEach((l,i)=>l.position.z=Math.sin(p.fase+i*Math.PI)*4)}
+  bm.position.set(bola.x-200,6,bola.y-300);
+  if(ativo)anel.position.set(ativo.x-200,1,ativo.y-300);
+  cam.position.set((bola.x-200)*.5,250,bola.y-300+270);cam.lookAt((bola.x-200)*.5,0,bola.y-340);
+  if(rodando)$('hud').textContent=`${pausa>0?'GOOOL! ':''}Você ${placar[0]} × ${placar[1]} ${NOMES[C.rod+1]}  ${Math.ceil(tempo)}s`;
+  R.render(S,cam);requestAnimationFrame(laco);
+});
+</script></body></html>
